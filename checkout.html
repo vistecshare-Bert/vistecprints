@@ -339,7 +339,9 @@ async function submitOrder(e) {
         }
         // id doubles as the SKU on packing slips; variant = color / print style picked in the shop
         const variant = i.variant ? { color: i.variant.color || '', style: i.variant.style || '' } : null;
-        return { id: i.id || '', name: i.name, size: i.size, price: i.price, priceStr: i.priceStr, qty: i.qty, garment: i.garment, color: i.color || '', variant, img };
+        return { id: i.id || '', name: i.name, size: i.size, price: i.price, priceStr: i.priceStr, qty: i.qty, garment: i.garment, color: i.color || '', variant, img,
+          // Print-ready artwork uploaded by the designer ([{id, side}]); server attaches it to the order
+          printFiles: Array.isArray(i.printFiles) ? i.printFiles.filter(p => p && /^pf_[a-f0-9]{32}$/.test(p.id)).map(p => ({ id: p.id, side: p.side === 'back' ? 'back' : 'front' })) : [] };
       });
     })(),
     subtotal: sub,

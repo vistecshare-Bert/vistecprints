@@ -2380,7 +2380,79 @@ function closeDcModal() {
   document.body.style.overflow = '';
 }
 
-function dcConfirmAdd() {
+// =========================================================
+//  PRINT FILES — the customer's artwork alone (no shirt), transparent,
+//  at print resolution, so the shop can download it from the admin and
+//  send it straight to the DTF printer.
+// =========================================================
+const PRINT_TARGET_PX = 3600;  // print-zone width → 12" at 300 DPI
+const PRINT_MAX_PX    = 4000;  // cap on the longest side (browser canvas / upload limits)
+
+function renderViewForPrint(state, view, scale) {
+  return new Promise(resolve => {
+    if (!state || !Array.isArray(state.objects) || !state.objects.length) return resolve(null);
+    const sz = canvas.getWidth();
+    const sc = new fabric.StaticCanvas(null, { width: sz, height: sz, enableRetinaScaling: false });
+    sc.loadFromJSON(state, () => {
+      try {
+        sc.backgroundColor = null; sc.backgroundImage = null; sc.overlayImage = null;
+        const objs = sc.getObjects().filter(o => o.visible !== false);
+        if (!objs.length) { sc.dispose(); return resolve(null); }
+        // Crop to the artwork itself (inside the canvas) so the PNG has no empty margins
+        let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity;
+        objs.forEach(o => {
+          o.setCoords();
+          const br = o.getBoundingRect(true, true);
+          l = Math.min(l, br.left); t = Math.min(t, br.top);
+          r = Math.max(r, br.left + br.width); b = Math.max(b, br.top + br.height);
+        });
+        l = Math.max(0, Math.floor(l) - 2);  t = Math.max(0, Math.floor(t) - 2);
+        r = Math.min(sz, Math.ceil(r) + 2);  b = Math.min(sz, Math.ceil(b) + 2);
+        const w = r - l, h = b - t;
+        if (w < 1 || h < 1) { sc.dispose(); return resolve(null); }
+        const z = PRINT_ZONES[view] || PRINT_ZONES.front;
+        let mult = PRINT_TARGET_PX / (z.width * sz);
+        if (Math.max(w, h) * mult > PRINT_MAX_PX) mult = PRINT_MAX_PX / Math.max(w, h);
+        mult *= (scale || 1);
+        const el = sc.toCanvasElement(mult, { left: l, top: t, width: w, height: h });
+        sc.dispose();
+        el.toBlob(blob => resolve(blob), 'image/png');
+      } catch (e) {
+        console.warn('Print export failed', e);
+        try { sc.dispose(); } catch (_) {}
+        resolve(null);
+      }
+    });
+  });
+}
+
+async function uploadPrintBlob(blob) {
+  const res  = await fetch('upload-print-file.php', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: blob });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data.id;
+}
+
+// Returns [{id, side}] for each side that has artwork. Never throws — a failed
+// export must not stop the customer from ordering.
+async function exportAndUploadPrintFiles() {
+  const out = [];
+  for (const side of ['front', 'back']) {
+    let id = null;
+    for (const scale of [1, 0.5]) {          // retry smaller if the server rejects the size
+      try {
+        const blob = await renderViewForPrint(canvasStates[side], side, scale);
+        if (!blob) break;
+        id = await uploadPrintBlob(blob);
+        break;
+      } catch (e) { console.warn('Print file upload failed (' + side + ', x' + scale + ')', e); }
+    }
+    if (id) out.push({ id, side });
+  }
+  return out;
+}
+
+async function dcConfirmAdd() {
   // Flush current view's canvas state before capturing
   canvasStates[currentView] = canvas.toJSON(['id','name']);
 
@@ -2407,6 +2479,13 @@ function dcConfirmAdd() {
   const printCost  = tier.area1 + (dcPrintAreas === 2 ? tier.addl : 0);
   const perShirt   = gPrice + printCost;
 
+  const addBtn = document.getElementById('dcAddBtn');
+  if (addBtn.dataset.busy) return;
+  addBtn.dataset.busy = '1';
+  addBtn.disabled = true;
+  addBtn.textContent = 'Preparing your print file…';
+  const printFiles = await exportAndUploadPrintFiles();
+
   const cart = JSON.parse(localStorage.getItem('vp_cart') || '[]');
   sizesWithQty.forEach(({sz, qty}) => {
     cart.push({
@@ -2419,6 +2498,7 @@ function dcConfirmAdd() {
       isCustomDesign: true,
       qty,
       img:           previewImg,
+      printFiles,
       frontDesign:   canvasStates.front || null,
       backDesign:    canvasStates.back  || null,
     });
@@ -2430,6 +2510,7 @@ function dcConfirmAdd() {
     }).catch(()=>{});
   });
   localStorage.setItem('vp_cart', JSON.stringify(cart));
+  delete addBtn.dataset.busy;
   closeDcModal();
   window.location.href = 'checkout.html';
 }

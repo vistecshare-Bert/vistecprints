@@ -58,7 +58,7 @@ $excludes = [
     'stripe-config.php', 'admin-config.php', 'carolina-config.php',
     'carolina-products.json', 'carolina-sync-meta.json', 'carolina-ids.json',
     'pending_orders/', 'orders/', 'quotes/', 'contacts/', 'visits/',
-    'images/decorated/', 'images/designs/', 'design-images/',
+    'images/decorated/', 'images/designs/', 'design-images/', 'print-files/',
     'images/*/img_*', // product photos uploaded via admin dashboard (uniqid('img_'))
 ];
 $excludeFlags = implode(' ', array_map(fn($e) => '--exclude=' . escapeshellarg($e), $excludes));

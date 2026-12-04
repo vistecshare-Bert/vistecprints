@@ -36,6 +36,12 @@ if ($isPaid && !empty($order) && ($order['status'] ?? '') === 'pending_payment')
     $order['paidAt']      = date('c');
     $order['stripeEmail'] = $session['customer_details']['email'] ?? ($order['customer']['email'] ?? '');
 
+    // Attach the print-ready PNGs the designer uploaded (renames them after this order)
+    require_once __DIR__ . '/print-files-lib.php';
+    $orderItems = $order['items'] ?? [];
+    $printFiles = vp_claim_print_files($orderItems, $order['orderId']);
+    $order['items'] = $orderItems;
+
     // Finalized orders used to be written as a raw file into orders/ — the
     // same directory the DTF Pipeline tab scans — but that record's field
     // names (customer/items/total) don't match what the Kanban card expects
@@ -130,6 +136,9 @@ if ($isPaid && !empty($order) && ($order['status'] ?? '') === 'pending_payment')
         'production_cost' => '',
         'due_date'        => '',
         'notes'           => 'Stripe order #' . $order['orderId'] . "\n" . trim($itemLines),
+        'customer_notes'  => trim($order['notes'] ?? ''),
+        'ship_to'         => vp_format_address($order['customer']['address'] ?? []),
+        'print_files'     => $printFiles,
         'stage'           => 'new_order',
         'date'            => date('c'),
         'source'          => 'web_order',

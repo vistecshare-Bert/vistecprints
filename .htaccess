@@ -11,8 +11,9 @@ RewriteRule ^(.*)$ https://vistecprints.com/$1 [L,R=301]
 RewriteRule ^favicon\.ico$ /favicon-32x32.png [L,R=301]
 
 # Private data files — read by PHP only, never served to browsers
-# (orders.json has customer contact details; admin/users.json has password hashes)
-<FilesMatch "^(orders|users)\.json$">
+# (orders.json has customer contact details; admin/users.json has password hashes;
+#  orders/ORD-*.json are DTF pipeline cards with shipping addresses)
+<FilesMatch "^((orders|users)\.json|ORD-.*\.json)$">
   <IfModule mod_authz_core.c>
     Require all denied
   </IfModule>
@@ -22,3 +23,5 @@ RewriteRule ^favicon\.ico$ /favicon-32x32.png [L,R=301]
   </IfModule>
 </FilesMatch>
 
+# Print-ready customer artwork — admins download via admin/print-file.php
+RewriteRule ^print-files/ - [F,L]

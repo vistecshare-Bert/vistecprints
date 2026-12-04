@@ -440,6 +440,47 @@ foreach ($orders as $o) {
         if ($t = itemThumb($it, $productImgByName)) { $orderThumbs[$o['id'] ?? ''] = $t; break; }
     }
 }
+// ── Print files + order details for DTF cards ───────────────────────────────
+require_once __DIR__ . '/../print-files-lib.php';
+$ordersById = [];
+foreach ($orders as $o) { if (!empty($o['id'])) $ordersById[$o['id']] = $o; }
+// Shop products that carry a print-ready design file (decorated products)
+$productDesignById = [];
+foreach ($products as $prod) {
+    if (!empty($prod['id']) && isSafeImgPath($prod['design_img'] ?? '')) $productDesignById[$prod['id']] = $prod['design_img'];
+}
+function cleanCustomerNote($n) {
+    return trim(preg_replace('/\s*Paid via Stripe\.\s*$/', '', (string)$n));
+}
+// All print-ready PNGs for an order: designer exports (saved per order) plus the
+// design file of any shop product ordered. Returns [[url, thumb, label, name]].
+function orderPrintFiles(array $items, array $dtfFiles, array $productDesignById) {
+    $out = []; $seen = [];
+    $addFile = function ($file, $side, $itemName) use (&$out, &$seen) {
+        if (!vp_is_print_file_name($file) || isset($seen[$file])) return;
+        $seen[$file] = true;
+        $out[] = [
+            'url'   => 'print-file.php?f=' . rawurlencode($file),
+            'thumb' => 'print-file.php?inline=1&f=' . rawurlencode($file),
+            'label' => ucfirst($side === 'back' ? 'back' : 'front') . ($itemName !== '' ? ' — ' . $itemName : ''),
+            'name'  => $file,
+        ];
+    };
+    foreach ($dtfFiles as $pf) { if (is_array($pf)) $addFile($pf['file'] ?? '', $pf['side'] ?? '', (string)($pf['item'] ?? '')); }
+    foreach ($items as $it) {
+        if (!is_array($it)) continue;
+        foreach ((array)($it['printFiles'] ?? []) as $pf) {
+            if (is_array($pf)) $addFile($pf['file'] ?? '', $pf['side'] ?? '', (string)($it['name'] ?? ''));
+        }
+        $design = $productDesignById[$it['id'] ?? ''] ?? '';
+        if ($design && !isset($seen[$design])) {
+            $seen[$design] = true;
+            $out[] = ['url' => '../' . $design, 'thumb' => '../' . $design, 'label' => 'Design — ' . ($it['name'] ?? ''), 'name' => basename($design)];
+        }
+    }
+    return $out;
+}
+
 // Load cart-add events (current + previous month logs)
 $cartEventsDir = __DIR__ . '/../cart_events/';
 $cartEvents = [];
@@ -707,6 +748,21 @@ tr:hover td{background:#fafafa;}
 .dtf-due.on-track{background:#f0faf4;color:#1e7e45;border:1px solid #a3d9b5;}
 .dtf-artwork-link{font-size:11px;color:var(--gold);text-decoration:none;display:inline-flex;align-items:center;gap:3px;font-weight:500;}
 .dtf-artwork-link:hover{text-decoration:underline;}
+.dtf-cust-note{font-size:12px;color:#7a4d10;background:#fff6e6;border:1px solid #f1d7a8;border-radius:3px;padding:6px 8px;margin:6px 0;white-space:pre-wrap;word-break:break-word;}
+.dtf-shipto{font-size:11px;color:#444;margin:6px 0;white-space:pre-line;line-height:1.45;}
+.dtf-label{display:block;font-size:9px;letter-spacing:.8px;text-transform:uppercase;color:#aaa;font-weight:700;margin-bottom:1px;}
+.dtf-print-files{margin:8px 0;padding:8px;background:#fafafa;border:1px solid #eee;border-radius:3px;}
+.dtf-pf{display:flex;align-items:center;gap:8px;text-decoration:none;color:#111;font-size:11px;padding:4px;border-radius:3px;}
+.dtf-pf:hover{background:#fff3df;}
+.dtf-pf img{width:44px;height:44px;object-fit:contain;flex-shrink:0;border:1px solid #ddd;border-radius:3px;background-color:#fff;background-image:linear-gradient(45deg,#e6e6e6 25%,transparent 25%,transparent 75%,#e6e6e6 75%),linear-gradient(45deg,#e6e6e6 25%,transparent 25%,transparent 75%,#e6e6e6 75%);background-size:10px 10px;background-position:0 0,5px 5px;}
+.dtf-pf-dl{margin-left:auto;font-weight:600;color:var(--gold);white-space:nowrap;}
+.dtf-pf-none{font-size:11px;color:#b06a00;}
+.dtf-details{font-size:11px;color:#555;margin:6px 0;border-top:1px dashed #eee;padding-top:6px;}
+.dtf-details summary{cursor:pointer;color:#888;font-weight:600;}
+.dtf-details ul{margin:6px 0 6px 16px;padding:0;}
+.dtf-details pre{white-space:pre-wrap;font-family:inherit;margin:6px 0 0;color:#888;}
+.btn-dl-print{display:inline-flex;align-items:center;height:28px;padding:0 8px;background:#fff3df;border:1px solid #f1d7a8;border-radius:3px;color:#7a4d10;text-decoration:none;font-size:11px;font-weight:600;white-space:nowrap;flex-shrink:0;}
+.btn-dl-print:hover{background:var(--gold);border-color:var(--gold);color:#fff;}
 .source-badge{font-size:9px;padding:1px 6px;border-radius:3px;letter-spacing:.5px;text-transform:uppercase;font-weight:700;}
 .source-order{background:#e8f0ff;color:#1a56cc;}
 .source-manual{background:#f0f0f0;color:#888;}
@@ -859,8 +915,9 @@ tr:hover td{background:#fafafa;}
       $status = $o['status'] ?? 'pending';
       $cust   = $o['customer'] ?? [];
       $addr   = $cust['address'] ?? [];
+      $orderPfSeen = [];
     ?>
-    <div class="order-card">
+    <div class="order-card" id="order-<?= htmlspecialchars(rawurlencode($o['id'] ?? '')) ?>">
       <div class="order-card-head">
         <span class="order-id"><?= htmlspecialchars($o['id']) ?></span>
         <span class="order-date"><?= date('M j, Y g:i A', strtotime($o['date'] ?? 'now')) ?></span>
@@ -893,8 +950,11 @@ tr:hover td{background:#fafafa;}
               <span class="item-name-col"><?= htmlspecialchars($item['name'] ?? '') ?><?= !empty($item['color']) ? ' (' . htmlspecialchars($item['color']) . ')' : '' ?> &mdash; Size <?= htmlspecialchars($item['size'] ?? '') ?></span>
               <span class="item-price-tag"><?= htmlspecialchars($item['priceStr'] ?? '') ?> &times;<?= intval($item['qty'] ?? 1) ?></span>
               <?php if ($hasImg): ?>
-              <a class="btn-dl-design" href="<?= htmlspecialchars($item['img']) ?>" download="design-<?= htmlspecialchars($o['id']) ?>-<?= $itIdx + 1 ?>.png" title="Download design PNG">&darr;</a>
+              <a class="btn-dl-design" href="<?= htmlspecialchars($item['img']) ?>" download="design-<?= htmlspecialchars($o['id']) ?>-<?= $itIdx + 1 ?>.png" title="Download mockup preview (small, not for printing)">&darr;</a>
               <?php endif; ?>
+              <?php foreach (orderPrintFiles([$item], [], $productDesignById) as $pf): if (isset($orderPfSeen[$pf['name']])) continue; $orderPfSeen[$pf['name']] = true; ?>
+              <a class="btn-dl-print" href="<?= htmlspecialchars($pf['url']) ?>" download="<?= htmlspecialchars($pf['name']) ?>" title="Download print-ready PNG"><?= htmlspecialchars(strtok($pf['label'], ' ')) ?> PNG &darr;</a>
+              <?php endforeach; ?>
             </li>
           <?php endforeach; ?>
           </ul>
@@ -1374,8 +1434,51 @@ tr:hover td{background:#fafafa;}
               <img src="../<?= htmlspecialchars($cardThumb) ?>" alt="Product" style="max-width:100%;max-height:140px;border-radius:4px;border:1px solid #333;display:block;object-fit:contain;background:#111;"/>
             </div>
             <?php endif; ?>
-            <?php if (!empty($d['notes'])): ?>
-            <div class="kanban-card-notes"><?= htmlspecialchars(substr($d['notes'], 0, 80)) ?></div>
+            <?php
+              $wo       = $ordersById[$d['web_order_id'] ?? ''] ?? null;
+              $custNote = cleanCustomerNote(($d['customer_notes'] ?? '') !== '' ? $d['customer_notes'] : ($wo['notes'] ?? ''));
+              $shipTo   = ($d['ship_to'] ?? '') !== '' ? $d['ship_to'] : vp_format_address($wo['customer']['address'] ?? []);
+              $isWeb    = ($d['source'] ?? 'manual') !== 'manual';
+              $pfs      = orderPrintFiles($wo['items'] ?? [], $d['print_files'] ?? [], $productDesignById);
+            ?>
+            <?php if ($custNote !== ''): ?>
+            <div class="dtf-cust-note"><span class="dtf-label">Customer note</span><?= htmlspecialchars($custNote) ?></div>
+            <?php endif; ?>
+            <?php if ($shipTo !== ''): ?>
+            <div class="dtf-shipto"><span class="dtf-label">Ship to</span><?= htmlspecialchars($shipTo) ?></div>
+            <?php endif; ?>
+            <?php if ($pfs || $isWeb): ?>
+            <div class="dtf-print-files">
+              <span class="dtf-label">Print files</span>
+              <?php foreach ($pfs as $pf): ?>
+              <a class="dtf-pf" href="<?= htmlspecialchars($pf['url']) ?>" download="<?= htmlspecialchars($pf['name']) ?>" title="Download <?= htmlspecialchars($pf['name']) ?>">
+                <img src="<?= htmlspecialchars($pf['thumb']) ?>" alt="" loading="lazy"/>
+                <span><?= htmlspecialchars($pf['label']) ?></span>
+                <span class="dtf-pf-dl">&darr; PNG</span>
+              </a>
+              <?php endforeach; ?>
+              <?php if (!$pfs): ?>
+              <div class="dtf-pf-none">No print-ready file saved for this order<?= !empty($d['artwork']) ? ' — only the small mockup preview above' : '' ?>. Ask the customer for their artwork.</div>
+              <?php endif; ?>
+            </div>
+            <?php endif; ?>
+            <?php if (!empty($d['notes']) || $wo): ?>
+            <details class="dtf-details">
+              <summary>Order details</summary>
+              <?php if ($wo): ?>
+                <?php if (!empty($wo['customer']['phone'])): ?><div>Phone: <?= htmlspecialchars($wo['customer']['phone']) ?></div><?php endif; ?>
+                <ul>
+                <?php foreach (($wo['items'] ?? []) as $it): ?>
+                  <li><?= htmlspecialchars($it['name'] ?? 'Item') ?><?= !empty($it['color']) ? ' (' . htmlspecialchars($it['color']) . ')' : '' ?>
+                    — Size <?= htmlspecialchars($it['size'] ?? '?') ?> &times;<?= (int)($it['qty'] ?? 1) ?>
+                    <?php if (!empty($it['garment'])): ?><br><span style="color:#999;"><?= htmlspecialchars($it['garment']) ?></span><?php endif; ?>
+                  </li>
+                <?php endforeach; ?>
+                </ul>
+                <div>Total: $<?= number_format((float)($wo['total'] ?? 0), 2) ?> · <a href="dashboard.php?tab=orders#order-<?= htmlspecialchars(rawurlencode($wo['id'])) ?>" style="color:var(--gold);">Open in Orders</a></div>
+              <?php endif; ?>
+              <?php if (!empty($d['notes'])): ?><pre><?= htmlspecialchars($d['notes']) ?></pre><?php endif; ?>
+            </details>
             <?php endif; ?>
             <div class="kanban-card-foot">
               <form method="POST" style="display:inline-flex;align-items:center;gap:4px;">

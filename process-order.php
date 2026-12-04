@@ -23,6 +23,10 @@ $total    = $subtotal + $shipping;
 $notes    = trim($input['notes'] ?? '');
 $orderId  = 'VGX-' . date('Ymd') . '-' . strtoupper(substr(md5(uniqid(rand(), true)), 0, 6));
 
+// Attach the print-ready PNGs the designer uploaded (renames them after this order)
+require_once __DIR__ . '/print-files-lib.php';
+$printFiles = vp_claim_print_files($items, $orderId);
+
 $order = [
     'id'       => $orderId,
     'date'     => date('c'),
@@ -116,6 +120,9 @@ $dtfRec = [
     'production_cost' => '',
     'due_date'        => '',
     'notes'           => "Web order #{$orderId}\n" . trim($itemLines),
+    'customer_notes'  => $notes,
+    'ship_to'         => vp_format_address($customer['address'] ?? []),
+    'print_files'     => $printFiles,
     'stage'           => 'new_order',
     'date'            => date('c'),
     'source'          => 'web_order',
